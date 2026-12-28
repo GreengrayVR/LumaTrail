@@ -1,0 +1,131 @@
+#include "Overlay.h"
+#include <cstdio>
+#include <vector>
+#include <objidl.h>
+#include <gdiplus.h>
+#pragma comment(lib,"gdiplus.lib")
+using namespace desktop;
+using namespace glow;
+
+namespace {
+void check(bool v,const char* message) {
+    if(!v) { std::fprintf(stderr,"FAILED %s, Win32 error %lu\n",message,GetLastError());std::exit(1); }
+}
+void report() {
+    CURSORINFO ci{};ci.cbSize=sizeof(ci);
+    GetCursorInfo(&ci);
+    HWND tray=FindWindowW(trayClass,appName),layer=FindWindowW(layerClass,nullptr);
+    NOTIFYICONIDENTIFIER id{};
+    id.cbSize=sizeof(id);id.hWnd=tray;id.uID=1;
+    RECT at{};
+    HRESULT result=tray ? Shell_NotifyIconGetRect(&id,&at) : E_FAIL;
+    LONG_PTR styles=layer ? GetWindowLongPtrW(layer,GWL_EXSTYLE) : 0;
+    DWORD pid=0;
+    if(tray)GetWindowThreadProcessId(tray,&pid);
+    std::printf("App PID=%lu, shell icon=%08lx, layer=%08lx, visible=%d, cursorFlags=%lu, startup=%d, DPI=%u\n",
+         pid,result,(DWORD)styles,layer?IsWindowVisible(layer):0,ci.flags,hasStartup(),GetDpiForSystem());
+    for(DWORD role:{OCR_NORMAL,OCR_HAND,OCR_IBEAM,OCR_SIZEWE}) {
+        HCURSOR cur=LoadCursorW(nullptr,MAKEINTRESOURCEW(role));
+        int x=0,y=0;
+        DWORD side=cursorDimension(cur,&x,&y);
+        Dib temp;
+        check(side>0 && temp.reserve(side,side),"cursor readback");
+        auto pixels=temp.area({0,0,int(side),int(side)});
+        for(int j=0;j<int(side);j++)std::fill_n(pixels.row(j),side,0xff101012);
+        check(DrawIconEx(temp.dc,0,0,cur,side,side,0,nullptr,DI_NORMAL)!=FALSE,"system cursor draw");
+        GdiFlush();
+        unsigned long long hash=14695981039346656037ull;
+        for(int j=0;j<int(side);j++)for(int i=0;i<int(side);i++)
+            hash=(hash^pixels.row(j)[i])*1099511628211ull;
+        std::printf("  %lu%s  %lu px, hotspot (%d,%d), center %08x, pixels %016llx\n",role,
+              ci.hCursor==cur?"*":" ",side,x,y,pixels.row(side/2)[side/2],hash);
+        if(role==OCR_NORMAL && x==int(side)/2) {
+            Gdiplus::GdiplusStartupInput startup;
+            ULONG_PTR token;
+            Gdiplus::GdiplusStartup(&token,&startup,nullptr);
+            {
+                CLSID png={0x557cf406,0x1a04,0x11d3,{0x9a,0x73,0,0,0xf8,0x1e,0xf3,0x2e}};
+                Gdiplus::Bitmap bmp(side,side,pixels.pitch*4,PixelFormat32bppRGB,
+                            reinterpret_cast<BYTE*>(pixels.data));
+                bmp.Save(L"Windows-dot.png",&png);
+            }
+            Gdiplus::GdiplusShutdown(token);
+        }
+    }
+}
+// Deliver a known path to the production renderer, entirely outside the
+// virtual desktop. No physical cursor movement or synthetic input is used.
+void benchmark() {
+    Overlay layer;
+    check(layer.create(GetModuleHandleW(nullptr)),"layer creation");
+    Settings config;config.color=0;config.size=1;config.length=1;
+    layer.setup(config);
+    std::vector<double> cost;
+    std::vector<Point> path;
+    History history;
+    int left=GetSystemMetrics(SM_XVIRTUALSCREEN)-1000;
+    auto front=GetForegroundWindow();
+    for(int i=0;i<1700;++i) {
+        history.sample(left+int(240*std::cos(.013*i)),int(170*std::sin(.013*i))+330,i,180);
+        if(i<200 || i%6)continue;
+        double begin=milliseconds();
+        history.path(path,i,180,900);
+        check(layer.present(path,begin),"layer upload");
+        cost.push_back(milliseconds()-begin);
+        MSG msg{};
+        while(PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)) DispatchMessageW(&msg);
+    }
+    layer.reset();
+    std::sort(cost.begin(),cost.end());
+    std::printf("%zu offscreen layered window draws and submissions, median %.3f ms, p95 %.3f ms. Same foreground window=%d\n",
+        cost.size(),cost[cost.size()/2],cost[cost.size()*95/100],front==GetForegroundWindow());
+}
+void checkMenu() {
+    HWND control=FindWindowW(trayClass,appName);
+    check(control!=nullptr,"open LumaTrail instance required");
+    DWORD tid=GetWindowThreadProcessId(control,nullptr);
+    RECT area{};
+    SystemParametersInfoW(SPI_GETWORKAREA,0,&area,0);
+    check(PostMessageW(control,WM_APP+1,MAKELONG(area.right-12,area.bottom-12),
+                       MAKELONG(WM_CONTEXTMENU,1))!=0,"tray message");
+    HWND popup=nullptr;
+    for(int i=0;i<60 && !popup;i++) {
+        Sleep(10);
+        EnumThreadWindows(tid,[](HWND hwnd, LPARAM out)->BOOL{
+            wchar_t name[48]{};
+            GetClassNameW(hwnd,name,48);
+            if(!wcscmp(name,L"#32768") && IsWindowVisible(hwnd)) {
+                *reinterpret_cast<HWND*>(out)=hwnd;return FALSE;
+            }
+            return TRUE;
+        },reinterpret_cast<LPARAM>(&popup));
+    }
+    if(!popup)PostMessageW(control,WM_CANCELMODE,0,0);
+    check(popup!=nullptr,"tray popup");
+    DWORD_PTR handle=0;
+    SendMessageTimeoutW(popup,0x01e1,0,0,SMTO_ABORTIFHUNG,300,&handle); // MN_GETHMENU
+    HMENU menu=reinterpret_cast<HMENU>(handle);
+    int n=GetMenuItemCount(menu);
+    std::printf("Tray menu has %d items.\n",n);
+    for(int i=0;i<n;i++) {
+        char name[100]{};
+        if(GetMenuStringA(menu,i,name,sizeof(name),MF_BYPOSITION))
+            std::printf("  %s%s\n",name,GetMenuState(menu,i,MF_BYPOSITION)&MF_CHECKED?" [checked]":"");
+    }
+    // Activate only LumaTrail's own Exit mnemonic, without system input.
+    if(n==9 && GetMenuItemID(menu,n-1)==3) {
+        PostMessageW(control,WM_CHAR,'x',1);
+        for(int i=0;i<50 && IsWindow(control);i++) Sleep(10);
+    }
+    if(IsWindow(control))PostMessageW(control,WM_CANCELMODE,0,0);
+    check(!IsWindow(control),"Exit via menu");
+    std::puts("Tray Exit passed.");
+}
+}
+int wmain(int argc,wchar_t** argv) {
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    if(argc>1 && std::wstring(argv[1])==L"--draw")benchmark();
+    else if(argc>1 && std::wstring(argv[1])==L"--exit-via-menu")checkMenu();
+    else report();
+    return 0;
+}
