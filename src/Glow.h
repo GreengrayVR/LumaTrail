@@ -200,8 +200,10 @@ public:
         if(span<5.f)return false;
         float vx=float(cur.x-last.x),vy=float(cur.y-last.y);
         if(dx*vx+dy*vy < .65f*span*std::sqrt(vx*vx+vy*vy))return false;
-        const float lead=std::min(1.8f*radius,frameMs*span/dt-.38f*radius)*(1-smooth(3,8,age));
-        if(lead<1.f)return false;
+        // Keep the extension inside the dot and its rim, including on
+        // frames where Windows already displays both surfaces together.
+        const float lead=std::min(.30f*radius,.5f*frameMs*span/dt-.38f*radius)*(1-smooth(3,8,age));
+        if(lead<=0.f)return false;
         tip={cur.x+dx*lead/span,cur.y+dy*lead/span,0};
         return true;
     }

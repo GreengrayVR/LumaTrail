@@ -201,7 +201,7 @@ static void tests() {
     h.path(p,195,180,40);
     check(p.size()>=2 && p.front().x==450 && p.front().y==33 && p.back().x==490,"exact tip and length clipping");
     Point tip{};
-    check(h.connector(tip,195,7,10) && tip.x<450 && tip.x>=432 && tip.y==33,"bounded fast swipe connector");
+    check(h.connector(tip,195,7,10) && tip.x<450 && tip.x>=447 && tip.y==33,"fast swipe stays under cursor rim");
     check(!h.connector(tip,206,7,10),"no lead when stopped");
     h.sample(462,33,198,180);
     check(!h.connector(tip,198,7,10),"no lead on reversal");

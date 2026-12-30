@@ -57,24 +57,41 @@ void report() {
 // virtual desktop. No physical cursor movement or synthetic input is used.
 void benchmark() {
     Overlay layer;
-    check(layer.create(GetModuleHandleW(nullptr)),"layer creation");
-    Settings config;config.color=0;config.size=1;config.length=1;
+    LONG left=GetSystemMetrics(SM_XVIRTUALSCREEN)-2048;
+    RECT canvas{left,0,left+1920,1080};
+    check(layer.create(GetModuleHandleW(nullptr),{{canvas,165.}}),"layer creation");
+    Settings config;config.color=0;config.size=0;config.length=3;
     layer.setup(config);
+    HWND window=nullptr;
+    EnumThreadWindows(GetCurrentThreadId(),[](HWND candidate,LPARAM context)->BOOL{
+        wchar_t name[64]{};
+        GetClassNameW(candidate,name,64);
+        if(wcscmp(name,layerClass))return TRUE;
+        *reinterpret_cast<HWND*>(context)=candidate;
+        return FALSE;
+    },reinterpret_cast<LPARAM>(&window));
+    check(window!=nullptr,"test layer window");
     std::vector<double> cost;
     std::vector<Point> path;
     History history;
-    int left=GetSystemMetrics(SM_XVIRTUALSCREEN)-1000;
     auto front=GetForegroundWindow();
-    for(int i=0;i<1700;++i) {
-        history.sample(left+int(240*std::cos(.013*i)),int(170*std::sin(.013*i))+330,i,180);
-        if(i<200 || i%6)continue;
+    for(int i=0;i<1900;++i) {
+        history.sample(left+920+int(250*std::cos(.021*i)+175*std::sin(.005*i)),
+                       520+int(138*std::sin(.021*i)),i,400);
+        if(i<400 || i%6)continue;
         double begin=milliseconds();
-        history.path(path,i,180,900);
+        history.path(path,i,400,1555);
         check(layer.present(path,begin),"layer upload");
         cost.push_back(milliseconds()-begin);
+        RECT actual{};
+        check(GetWindowRect(window,&actual) && EqualRect(&actual,&canvas),
+              "moving trail must have a fixed window origin and size");
         MSG msg{};
         while(PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)) DispatchMessageW(&msg);
     }
+    layer.reset();
+    check(!IsWindowVisible(window),"layer hides at rest");
+    check(layer.present(path,milliseconds()) && IsWindowVisible(window),"layer resumes");
     layer.reset();
     std::sort(cost.begin(),cost.end());
     std::printf("%zu offscreen layered window draws and submissions, median %.3f ms, p95 %.3f ms. Same foreground window=%d\n",

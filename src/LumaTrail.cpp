@@ -51,6 +51,7 @@ class App {
             pointer.clear();
         } else {
             update();
+            if(paused)return;
             // Mouse-only arrival notifications wake the loop. No input hooks,
             // raw deltas, button data or keyboard events are needed.
             RAWINPUTDEVICE device{1,2,RIDEV_INPUTSINK,control};
@@ -63,6 +64,12 @@ class App {
     }
     void update() {
         if(paused)return;
+        if(!overlay.configureDisplays(attachedDisplays())) {
+            pause(true);
+            MessageBoxW(control,L"Could not prepare the trail for this display layout. Resume to try again.",
+                        appName,MB_OK|MB_ICONWARNING);
+            return;
+        }
         overlay.setup(settings);
         if(!pointer.apply(settings)) {
             settings.pointer=2;

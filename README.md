@@ -31,7 +31,7 @@ Click or right-click the purple icon near the taskbar clock. If it is under the 
 
 ## How it works
 
-Windows draws the dot as a native system cursor. LumaTrail smooths a short history of screen coordinates and draws it in a click-through layered window. It uses mouse notifications to wake up and keeps the positions in memory. [Windows cursor API](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setsystemcursor) · [Layered windows](https://learn.microsoft.com/en-us/windows/win32/winmsg/window-features#layered-windows)
+Windows draws the dot as a native system cursor. LumaTrail smooths a short history of screen coordinates in memory. Each display has a fixed click-through overlay, and the app updates the area covered by the previous and current trail. Timing follows the refresh rate of the display under the pointer. [Windows cursor API](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setsystemcursor) · [Layered window updates](https://learn.microsoft.com/en-us/windows/win32/api/winuser/ns-winuser-updatelayeredwindowinfo)
 
 On fast swipes a short extension helps the trail reach the dot between display refreshes. The dot always follows the system pointer. The trail can still lag behind it during fast motion or heavy load. Windows can keep a game's custom cursor or an app's own pointer. The trail stops when Windows hides the cursor and may be absent in exclusive fullscreen.
 
@@ -44,5 +44,5 @@ Keep the executable in a stable location if you enable **Start with Windows**. T
 ## Diagnostics
 
 * **Checks.exe** tests the native cursor hotspots, expiry, clipping, swipe behavior, slow diagonals, sharp reversals and rendering cost on synthetic paths. It generates the icon and previews, including a tight turn at the Small size at 125% scaling.
-* **DesktopChecks.exe** reports tray, layer and cursor status. The **--draw** argument measures offscreen submissions. Neither test measures input-to-display latency.
+* **DesktopChecks.exe** reports tray, layer and cursor status. The **--draw** argument checks that the overlay stays fixed during a moving 400 ms trail, hides at rest and resumes. It measures offscreen drawing and submission times, excluding input and display latency.
 * **DesktopChecks.exe --exit-via-menu** explicitly opens the running app's menu and exercises its Exit command. It closes the running instance.
