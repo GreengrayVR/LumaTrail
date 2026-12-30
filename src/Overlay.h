@@ -1,5 +1,5 @@
 #pragma once
-#include "Desktop.h"
+#include "StartCursor.h"
 #include <memory>
 
 namespace desktop {
@@ -130,12 +130,14 @@ class Overlay {
     std::vector<std::unique_ptr<TrailLayer>> layers;
     glow::History history;
     glow::Ribbon ribbon;
+    StartCursor menu;
     std::vector<glow::Point> path;
     float lifetime=180.f, maxLength=960.f, radius=0;
+    int color=0;
     HCURSOR arrow=nullptr, link=nullptr, text=nullptr;
     double next=0, lastTick=0;
 
-    void hide() {
+    void hideLayers() {
         for(auto& layer:layers)layer->hide();
     }
 public:
@@ -177,13 +179,14 @@ public:
         lifetime=glow::duration[s.length];
         maxLength=std::clamp(float(GetSystemMetrics(SM_CXSCREEN))*(.33f+.16f*s.length),520.f,1800.f);
         radius=s.radius();
-        ribbon.prepare(radius,s.color);
+        color=s.color;
+        ribbon.prepare(radius,color);
         arrow=s.pointer==2?nullptr:LoadCursorW(nullptr,IDC_ARROW);
         link=s.pointer==2?nullptr:LoadCursorW(nullptr,IDC_HAND);
         text=s.pointer==1?LoadCursorW(nullptr,IDC_IBEAM):nullptr;
     }
     void reset() {
-        hide(); history.reset(); path.clear();
+        menu.restore(); hideLayers(); history.reset(); path.clear();
         next=lastTick=0;
     }
     double due()const { return next; }
@@ -207,7 +210,7 @@ public:
             return;
         }
         history.sample(cursor.ptScreenPos.x,cursor.ptScreenPos.y,now,lifetime);
-        if(!history.active()) { hide();next=0;return; }
+        if(!history.active()) { menu.restore();hideLayers();next=0;return; }
         if(next && !draw)return;
         // Schedule an integer number of updates per display refresh, using
         // the rate of the monitor that currently contains the pointer.
@@ -219,12 +222,26 @@ public:
             }
         }
         const double frameMs=1000./hz;
-        const double period=hz<=180. ? frameMs*.5 : frameMs;
-        history.path(path,now,lifetime,maxLength);
-        glow::Point tip{};
-        if((cursor.hCursor==arrow || cursor.hCursor==link || cursor.hCursor==text)
-           && history.connector(tip,now,float(frameMs),radius)) path.insert(path.begin(),tip);
-        if(!present(path,now)) { reset();return; }
+        // Only replace roles already managed by LumaTrail. Keep resize,
+        // busy, app-specific and unmodified Windows pointers untouched.
+        DWORD role=cursor.hCursor==arrow ? OCR_NORMAL : cursor.hCursor==link ? OCR_HAND :
+                   cursor.hCursor==text ? OCR_IBEAM : 0;
+        bool native=false;
+        if(role && menu.candidate(cursor.ptScreenPos)) {
+            history.path(path,now,lifetime,std::min(maxLength,StartCursor::maxLength));
+            if(menu.overlaps(path))
+                native=menu.show(role,cursor,radius,color,ribbon,path);
+        }
+        if(native) {
+            hideLayers();
+        } else {
+            menu.restore();
+            history.path(path,now,lifetime,maxLength);
+            glow::Point tip{};
+            if(role && history.connector(tip,now,float(frameMs),radius))path.insert(path.begin(),tip);
+            if(!present(path,now)) { reset();return; }
+        }
+        const double period=!native && hz<=180. ? frameMs*.5 : frameMs;
         // Keep a steady deadline even when a wakeup arrives slightly late.
         // Skip missed frames instead of submitting a burst after a stall.
         next=next>0 ? next+period : now+period;

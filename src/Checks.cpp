@@ -187,6 +187,46 @@ static void makeIcon() {
     }
     check(f.good() && int(f.tellp())==offset,"icon layout");
 }
+// Read the native image back through Windows, without replacing a real
+// system cursor. Exercise all four directions and a negative monitor origin.
+static void startCursorTests() {
+    Ribbon ribbon;
+    Dib readback;
+    for(int theme=0;theme<3;++theme) {
+        float r=sizes[theme==2?3:theme];
+        ribbon.prepare(r,theme);
+        for(int dx:{-1,1})for(int dy:{-1,1}) {
+            const int x=-120,y=450;
+            bool link=dy<0;
+            std::vector<Point> path;
+            for(int i=0;i<=40;++i) {
+                float t=i/40.f;
+                path.push_back({x+dx*310*t,y+dy*176*t*t,t});
+            }
+            auto cur=makeCursor(r,link,theme,x,y,&ribbon,path);
+            ICONINFO ii{};
+            check(cur && GetIconInfo(cur,&ii),"native Start cursor");
+            BITMAP bmp{};
+            check(GetObjectW(ii.hbmColor,sizeof(bmp),&bmp)!=0,"native Start bitmap");
+            DeleteObject(ii.hbmColor); DeleteObject(ii.hbmMask);
+            int w=bmp.bmWidth,h=bmp.bmHeight,cx=ii.xHotspot,cy=ii.yHotspot;
+            check(w>310 && h>176 && w%16==0 && cx>=0 && cy>=0 && cx<w && cy<h,
+                  "Start cursor includes the path");
+            check(readback.reserve(w,h),"cursor readback allocation");
+            auto s=readback.area({0,0,w,h});s.clear();
+            check(DrawIconEx(readback.dc,0,0,cur,w,h,0,nullptr,DI_NORMAL)!=FALSE,"cursor compositing");
+            GdiFlush();
+            check((s.row(cy)[cx]&0xffffff)==(rgba(palettes[theme].tint,1)&0xffffff),
+                  "white dot centered on native Start hotspot");
+            int tx=cx+dx*155,ty=cy+dy*44;
+            check(tx>=0 && tx<w && ty>=0 && ty<h && (s.row(ty)[tx]>>24)>210,
+                  "ribbon follows pointer-relative coordinates");
+            check(s.row(0)[0]==0 && s.row(h-1)[w-1]==0,"transparent cursor background");
+            DestroyCursor(cur);
+        }
+    }
+    std::puts("Start cursor checks passed for 12 curved paths.");
+}
 static void tests() {
     History h;
     h.sample(20,30,0,180); h.sample(22,32,4,180);
@@ -237,7 +277,7 @@ int wmain() {
     Gdiplus::GdiplusStartupInput startup;
     ULONG_PTR token;
     check(Gdiplus::GdiplusStartup(&token,&startup,nullptr)==Gdiplus::Ok,"GDI+");
-    tests(); edgeTests(); makeIcon();
+    tests(); edgeTests(); startCursorTests(); makeIcon();
     renderHook(L"Hook.png",0xfffdfefe);
     renderHook(L"Hook-dark.png",0xff101012);
     renderExample(L"Preview.png",6.5f*1.25f,0,0xff101012);

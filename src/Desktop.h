@@ -116,16 +116,18 @@ inline int recoverOnCrash(DWORD pid) {
     CloseHandle(active);
     return 0;
 }
+inline bool setCursorImage(DWORD role,HCURSOR image) {
+    if(!image)return false;
+    if(SetSystemCursor(image,role))return true; // consumes this private cursor
+    DestroyCursor(image);
+    return false;
+}
 class Pointer {
     HANDLE flag=nullptr;
     bool installed=false;
     int mode=0;
     bool replace(DWORD role,float radius,int color,bool ring=false) {
-        HCURSOR h=glow::makeCursor(radius,ring,color);
-        if(!h)return false;
-        if(SetSystemCursor(h,role))return true; // consumes this private cursor
-        DestroyCursor(h);
-        return false;
+        return setCursorImage(role,glow::makeCursor(radius,ring,color));
     }
 public:
     void armGuard() {

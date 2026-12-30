@@ -59,21 +59,35 @@ inline constexpr float duration[]={100.f,180.f,285.f,400.f};
 inline int cursorSide(float radius) {
     return radius<=7.f ? 32 : (radius<=14.25f ? 64 : (radius<=21.5f ? 96 : 128));
 }
-inline HCURSOR makeCursor(float radius,bool link,int palette) {
-    int n=cursorSide(radius);
-    auto b=info(n,n);
+// Include the entire dot even when the end of the ribbon has faded.
+// The hotspot is relative to the bitmap, not to its outer bounding box
+// on a particular monitor. Windows can place it on either side of x=0.
+inline HCURSOR makeCursor(float radius,bool link,int palette,int x=0,int y=0,
+                          const Ribbon* ribbon=nullptr,const std::vector<Point>& path={}) {
+    int half=cursorSide(radius)/2;
+    RECT bounds{x-half,y-half,x+half,y+half};
+    if(ribbon && !path.empty()) {
+        Rect r=ribbon->bounds(path);
+        RECT stroke{r.left,r.top,r.left+r.w,r.top+r.h};
+        UnionRect(&bounds,&bounds,&stroke);
+    }
+    // Each row in the 1-bit mask must be aligned to a WORD.
+    int w=(bounds.right-bounds.left+15)&~15, h=bounds.bottom-bounds.top;
+    auto b=info(w,h);
     void* buf=nullptr;
     HBITMAP color=CreateDIBSection(nullptr,&b,DIB_RGB_COLORS,&buf,nullptr,0);
     if (!color) return nullptr;
-    Surface s{static_cast<Pixel*>(buf),n,n,n};
+    Surface s{static_cast<Pixel*>(buf),w,h,w,bounds.left,bounds.top};
     s.clear();
-    dot(s,n/2,n/2,radius,link,palettes[palette]);
-    std::vector<BYTE> mask(n*n/8,0);
-    for (int i=0;i<n*n;++i)
+    if(ribbon)ribbon->draw(s,path);
+    dot(s,x,y,radius,link,palettes[palette]);
+    std::vector<BYTE> mask(w*h/8,0);
+    for (int i=0;i<w*h;++i)
         if (!(s.data[i]>>24)) mask[i>>3]|=BYTE(0x80>>(i&7));
-    HBITMAP mono=CreateBitmap(n,n,1,1,mask.data());
+    HBITMAP mono=CreateBitmap(w,h,1,1,mask.data());
     ICONINFO ii{};
-    ii.xHotspot=ii.yHotspot=n/2; ii.hbmColor=color; ii.hbmMask=mono;
+    ii.xHotspot=x-bounds.left; ii.yHotspot=y-bounds.top;
+    ii.hbmColor=color; ii.hbmMask=mono;
     HCURSOR cursor=mono ? static_cast<HCURSOR>(CreateIconIndirect(&ii)) : nullptr;
     if (mono) DeleteObject(mono);
     DeleteObject(color);

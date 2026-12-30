@@ -73,6 +73,7 @@ class App {
         overlay.setup(settings);
         if(!pointer.apply(settings)) {
             settings.pointer=2;
+            overlay.setup(settings);
             MessageBoxW(control,L"Windows could not apply the dot. The trail is still available with your usual pointer.",
                         appName,MB_OK|MB_ICONINFORMATION);
         }

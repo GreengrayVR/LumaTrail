@@ -97,6 +97,51 @@ void benchmark() {
     std::printf("%zu offscreen layered window draws and submissions, median %.3f ms, p95 %.3f ms. Same foreground window=%d\n",
         cost.size(),cost[cost.size()/2],cost[cost.size()*95/100],front==GetForegroundWindow());
 }
+// Sample only the live cursor bitmap over Start. No screen captures,
+// injected input or changes to the cursor scheme are needed.
+void checkStart() {
+    Settings settings;
+    check(settings.pointer!=2 && FindWindowW(trayClass,appName),"running LumaTrail in dot mode required");
+    const int half=cursorSide(settings.radius())/2;
+    StartCursor menu;
+    Dib bitmap;
+    int samples=0,frames=0;
+    std::puts("Open Start and move the dot across the tiles within 30 seconds.");
+    std::fflush(stdout);
+    const double until=milliseconds()+30000;
+    while(milliseconds()<until && frames<20) {
+        Sleep(10);
+        CURSORINFO ci{};ci.cbSize=sizeof(ci);
+        if(!GetCursorInfo(&ci) || ci.flags!=CURSOR_SHOWING || !menu.candidate(ci.ptScreenPos))continue;
+        ++samples;
+        ICONINFO icon{};
+        if(!GetIconInfo(ci.hCursor,&icon))continue;
+        BITMAP b{};
+        if(icon.hbmColor) {
+            GetObjectW(icon.hbmColor,sizeof(b),&b);
+            DeleteObject(icon.hbmColor);
+        }
+        DeleteObject(icon.hbmMask);
+        int x=icon.xHotspot,y=icon.yHotspot,w=b.bmWidth,h=b.bmHeight;
+        if((w<=2*half && h<=2*half) || x<0 || x>=w || y<0 || y>=h || !bitmap.reserve(w,h))continue;
+        auto pixels=bitmap.area({0,0,w,h});
+        pixels.clear();
+        if(!DrawIconEx(bitmap.dc,0,0,ci.hCursor,w,h,0,nullptr,DI_NORMAL))continue;
+        GdiFlush();
+        // A new frame may have arrived between GetIconInfo and DrawIconEx.
+        Pixel center=pixels.row(y)[x];
+        if((center&0xf0f0f0)!=0xf0f0f0)continue;
+        int count=0;
+        for(int j=0;j<h;++j)for(int i=0;i<w;++i) {
+            if((std::abs(i-x)>half || std::abs(j-y)>half) && (pixels.row(j)[i]>>24)>120)++count;
+        }
+        if(count<8)continue;
+        if(!frames)std::printf("Start cursor %dx%d, dot at (%d,%d), %d trail pixels outside dot.\n",w,h,x,y,count);
+        ++frames;
+    }
+    std::printf("Start menu samples %d, verified dot and trail frames %d.\n",samples,frames);
+    check(frames>=3,"move the LumaTrail dot across the Windows 10 Start menu");
+}
 void checkMenu() {
     HWND control=FindWindowW(trayClass,appName);
     check(control!=nullptr,"open LumaTrail instance required");
@@ -142,6 +187,7 @@ void checkMenu() {
 int wmain(int argc,wchar_t** argv) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     if(argc>1 && std::wstring(argv[1])==L"--draw")benchmark();
+    else if(argc>1 && std::wstring(argv[1])==L"--start")checkStart();
     else if(argc>1 && std::wstring(argv[1])==L"--exit-via-menu")checkMenu();
     else report();
     return 0;
